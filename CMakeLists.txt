@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(foo_input_voxel VERSION 1.0.0 LANGUAGES C CXX)
+project(foo_input_voxel VERSION 1.1.0 LANGUAGES C CXX)
 
 # foobar2000 v2 input component for .voxel files (LX-VOXEL), 64-bit Windows, Visual Studio 2022 (MSVC).
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -29,10 +29,10 @@ if(NOT EXISTS "${LXVOXEL_SOURCE_DIR}/CMakeLists.txt")
 endif()
 set(LXVOXEL_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 set(LXVOXEL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(LXVOXEL_LIBJXL OFF CACHE BOOL "" FORCE)   # the component has its own decoder-only libjxl
+set(LXVOXEL_LIBJXL OFF CACHE BOOL "" FORCE)   # the component brings its own libjxl (cmake/libjxl.cmake)
 add_subdirectory("${LXVOXEL_SOURCE_DIR}" lxvoxel EXCLUDE_FROM_ALL)
 
-# ---- libjxl, decoder only (covers are JPEG XL; foobar2000 gets them as PNG)
+# ---- libjxl: covers are JPEG XL; foobar2000 gets them as PNG, and pictures attached in foobar2000 become JPEG XL
 include(cmake/libjxl.cmake)
 
 # ---- the component
@@ -42,7 +42,10 @@ add_library(foo_input_voxel SHARED
   src/album_art.cpp
   src/voxel_index.cpp
   src/track_decoder.cpp
-  src/cover_png.cpp)
+  src/cover_png.cpp
+  src/rewrite.cpp
+  "${LXVOXEL_SOURCE_DIR}/src/container/cover_jxl.cpp"
+  "${LXVOXEL_SOURCE_DIR}/src/container/picture_decode.cpp")
 target_compile_definitions(foo_input_voxel PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00
   FOO_INPUT_VOXEL_VERSION="${PROJECT_VERSION}")
 target_link_libraries(foo_input_voxel PRIVATE fb2k_sdk lxvoxel_decoder_core voxel_jxl windowscodecs ole32)

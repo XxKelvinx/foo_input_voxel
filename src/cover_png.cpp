@@ -120,6 +120,40 @@ bool encode_png(uint32_t w, uint32_t h, const std::vector<uint8_t>& rgba, std::v
 
 } // namespace
 
+// Any picture Windows can read (WebP, GIF, TIFF, HEIF with its extension, ...) as 8-bit RGBA, then PNG. Used when a
+// picture attached in foobar2000 is none of JPEG, PNG, BMP or JPEG XL.
+bool image_to_png(const uint8_t* p, size_t n, std::vector<uint8_t>& png, std::string& err) {
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool ok = false;
+    uint32_t w = 0, h = 0;
+    std::vector<uint8_t> bgra;
+    {
+        Com<IWICImagingFactory> factory;
+        Com<IWICStream> stream;
+        Com<IWICBitmapDecoder> decoder;
+        Com<IWICBitmapFrameDecode> frame;
+        Com<IWICFormatConverter> conv;
+        ok = n <= 0xffffffffu
+            && SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory.p)))
+            && SUCCEEDED(factory->CreateStream(&stream))
+            && SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE*>(p), DWORD(n)))
+            && SUCCEEDED(factory->CreateDecoderFromStream(stream.p, nullptr, WICDecodeMetadataCacheOnDemand, &decoder))
+            && SUCCEEDED(decoder->GetFrame(0, &frame))
+            && SUCCEEDED(factory->CreateFormatConverter(&conv))
+            && SUCCEEDED(conv->Initialize(frame.p, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                          WICBitmapPaletteTypeCustom))
+            && SUCCEEDED(conv->GetSize(&w, &h)) && w && h && w <= kMaxSide && h <= kMaxSide;
+        if (ok) {
+            bgra.resize(size_t(w) * h * 4);
+            ok = SUCCEEDED(conv->CopyPixels(nullptr, w * 4, UINT(bgra.size()), bgra.data()));
+        }
+    }
+    if (SUCCEEDED(init)) CoUninitialize();
+    if (!ok) { err = "this picture format cannot be read"; return false; }
+    for (size_t i = 0; i < bgra.size(); i += 4) std::swap(bgra[i], bgra[i + 2]);   // to RGBA
+    return encode_png(w, h, bgra, png, err);
+}
+
 bool jxl_to_png(const uint8_t* jxl, size_t bytes, std::vector<uint8_t>& png, std::string& err) {
     uint32_t w = 0, h = 0;
     std::vector<uint8_t> rgba;

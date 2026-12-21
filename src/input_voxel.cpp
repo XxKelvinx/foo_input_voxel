@@ -1,11 +1,14 @@
 // The .voxel input: every track of the container is a subsong (an album plays gaplessly track after track), with its
-// exact length, tags, ReplayGain and bitrate. Tags are read only (the file is never written).
+// exact length, tags, ReplayGain and bitrate. Tags are written by rewriting the container (rewrite.cpp): the audio
+// packets are copied bit for bit, so editing tags never touches the sound.
 #include "fb2k_common.hpp"
 #include "track_decoder.hpp"
+#include "rewrite.hpp"
 
 #include "bitstream/format.hpp"
 
 #include <cstring>
+#include <map>
 #include <memory>
 
 namespace fiv {
@@ -42,7 +45,6 @@ bool header_flags(const c::TrackInfo& info, uint16_t& flags) {
 class input_voxel : public input_stubs {
 public:
     void open(file::ptr hint, const char* path, t_input_open_reason reason, abort_callback& abort) {
-        if (reason == input_open_info_write) throw exception_tagging_unsupported();
         m_file = hint;
         m_path = path;
         input_open_file_helper(m_file, path, reason, abort);
@@ -154,9 +156,27 @@ public:
     }
     bool decode_can_seek() { return true; }
 
-    void retag_set_info(t_uint32, const file_info&, abort_callback&) { throw exception_tagging_unsupported(); }
-    void retag_commit(abort_callback&) { throw exception_tagging_unsupported(); }
-    void remove_tags(abort_callback&) { throw exception_tagging_unsupported(); }
+    // Tag editing: the new tags of every changed track are collected and written in one go by retag_commit().
+    void retag_set_info(t_uint32 subsong, const file_info& info, abort_callback&) {
+        track(subsong);
+        m_pending[subsong] = tags_from_info(info);
+    }
+    void retag_commit(abort_callback& abort) {
+        if (m_pending.empty()) return;
+        rewrite_file(m_file, [&](lxvoxel::container::File& f) {
+            for (const auto& [subsong, tags] : m_pending)
+                if (subsong < f.tracks.size()) f.tracks[subsong].info.tags = tags;
+        }, abort);
+        m_pending.clear();
+        index_file(m_file, m_index, abort);
+    }
+    void remove_tags(abort_callback& abort) {
+        m_pending.clear();
+        rewrite_file(m_file, [](lxvoxel::container::File& f) {
+            for (auto& t : f.tracks) t.info.tags.clear();
+        }, abort);
+        index_file(m_file, m_index, abort);
+    }
 
     static bool g_is_our_content_type(const char* type) { return stricmp_utf8(type, "audio/x-voxel") == 0; }
     static bool g_is_our_path(const char*, const char* ext) { return is_voxel_extension(ext); }
@@ -176,6 +196,7 @@ private:
     uint64_t m_total = 0, m_pos = 0;
     pfc::string8 m_path;
     bool m_reported = false;
+    std::map<t_uint32, std::vector<lxvoxel::container::Tag>> m_pending;
 };
 
 static input_factory_t<input_voxel> g_input_voxel_factory;
